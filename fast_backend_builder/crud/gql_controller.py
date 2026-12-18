@@ -26,6 +26,11 @@ from fast_backend_builder.utils.helpers.log_activity import log_user_activity
 from fast_backend_builder.workflow.gql_controller import TransitionBaseController
 from fast_backend_builder.utils.error_logging import log_exception
 from tortoise.expressions import Q
+from io import BytesIO
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
+from decimal import Decimal
 
 CreateSchema = TypeVar("CreateSchema")
 UpdateSchema = TypeVar("UpdateSchema")
@@ -851,3 +856,181 @@ class GQLBaseCRUD(AttachmentBaseController[ModelType], TransitionBaseController[
 
         # default / unknown constraint
         return "An unexpected database error occurred."
+
+
+    def validate_export_columns(self, columns):
+        """
+        Validate requested export fields against model fields.
+        Supports direct fields and ForeignKey traversal.
+        """
+        validated_fields = []
+
+        for column in columns:
+            field_path = column.field.strip()
+
+            if not field_path:
+                raise ValueError("Export field cannot be empty")
+
+            parts = field_path.split("__")
+            current_model = self.model
+
+            for index, part in enumerate(parts):
+                field_obj = current_model._meta.fields_map.get(part)
+
+                if not field_obj:
+                    raise ValueError(
+                        f"Invalid export field: {field_path}"
+                    )
+
+                if index < len(parts) - 1:
+                    if not isinstance(
+                        field_obj, ForeignKeyFieldInstance
+                    ):
+                        raise ValueError(
+                            f"Unsupported relation in export field: {field_path}"
+                        )
+
+                    current_model = field_obj.related_model
+
+            validated_fields.append(field_path)
+
+        return validated_fields
+
+    @staticmethod
+    def excel_value(value):
+        """
+        Convert Python values into Excel-compatible values.
+        """
+        if value is None:
+            return ""
+
+        if isinstance(value, Enum):
+            return value.value
+
+        if isinstance(value, (datetime, date)):
+            if isinstance(value, datetime) and value.tzinfo:
+                value = value.astimezone(TZ).replace(tzinfo=None)
+
+            return value
+
+        if isinstance(value, UUID):
+            return str(value)
+
+        if isinstance(value, Decimal):
+            return float(value)
+
+        if isinstance(value, (dict, list, tuple)):
+            return json.dumps(
+                jsonable_encoder(value),
+                ensure_ascii=False
+            )
+
+        if isinstance(value, str):
+            # Prevent Excel formula injection.
+            if value.startswith(("=", "+", "-", "@")):
+                return "'" + value
+
+        return value
+
+    async def export_excel(
+        self,
+        columns,
+        pagination_params: Optional[PaginationParams] = None,
+        max_rows: int = 50000,
+        sheet_name="Report",
+    ) -> bytes:
+        """
+        Dynamically export filtered model records to Excel.
+        Pagination is intentionally not applied.
+        """
+
+        if not columns:
+            raise ValueError("At least one export column is required")
+
+        field_names = self.validate_export_columns(columns)
+
+        # Start with the same initial queryset used by CRUD.
+        query = await self.model.with_headship()
+        query = query.filter(id__isnull=False)
+
+        if pagination_params:
+            query = self.apply_search_filters(
+                query, pagination_params
+            )
+
+            query = self.apply_filters(
+                query, pagination_params
+            )
+
+            query = self.apply_sorting(
+                query, pagination_params
+            )
+
+        # Fetch only requested fields.
+        query = query.distinct() if any(
+            "__" in field for field in field_names
+        ) else query
+
+        records = await query.limit(max_rows + 1).values(*field_names)
+
+        if len(records) > max_rows:
+            raise ValueError(
+                f"Export exceeds the maximum allowed records ({max_rows})"
+            )
+
+        # Create workbook.
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = sheet_name
+
+        # Dynamic headers.
+        headers = [column.header for column in columns]
+
+        worksheet.append(headers)
+
+        # Header styling.
+        for cell in worksheet[1]:
+            cell.font = Font(
+                bold=True,
+                color="FFFFFF"
+            )
+            cell.fill = PatternFill(
+                start_color="1F4E78",
+                end_color="1F4E78",
+                fill_type="solid"
+            )
+            cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center"
+            )
+
+        # Dynamic rows.
+        for record in records:
+            row = [
+                self.excel_value(record.get(field))
+                for field in field_names
+            ]
+
+            worksheet.append(row)
+
+        # Auto column width.
+        for column_index, column in enumerate(
+            worksheet.columns, start=1
+        ):
+            max_length = max(
+                len(str(cell.value or ""))
+                for cell in column
+            )
+
+            worksheet.column_dimensions[
+                get_column_letter(column_index)
+            ].width = min(max(max_length + 3, 15), 50)
+
+        worksheet.freeze_panes = "A2"
+        worksheet.auto_filter.ref = worksheet.dimensions
+
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+
+        return output.getvalue()

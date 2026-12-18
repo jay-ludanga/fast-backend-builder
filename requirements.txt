@@ -12,6 +12,7 @@ charset-normalizer==3.3.2
 click==8.1.7
 cryptography==45.0.6
 dictdiffer==0.9.0
+et_xmlfile==2.0.0
 fastapi==0.115.0
 graphql-core==3.2.4
 h11==0.16.0
@@ -24,6 +25,7 @@ MarkupSafe==2.1.5
 minio==7.2.16
 more-itertools==10.5.0
 msgpack==1.1.1
+openpyxl==3.1.5
 pluralize==20240519.3
 pycparser==2.22
 pycryptodome==3.23.0
