@@ -1,7 +1,6 @@
 
 from pydantic import BaseModel, Field
-from typing import List, Optional
-
+from typing import List, Optional, Dict, Any
 
 import strawberry
 
@@ -44,7 +43,7 @@ class PaginationParams:
 class ExportColumn(BaseModel):
     field: str
     header: str
-
+    value_mapping: Optional[Dict[str, Any]] = None
 
 class ExportRequest(BaseModel):
     columns: List[ExportColumn] = Field(
@@ -56,7 +55,7 @@ class ExportRequest(BaseModel):
 
     filters: List[Filter] = Field(default_factory=list)
 
-    sortBy: Optional[str] = None
+    sortBy: Optional[str] = "updated_at"
     sortOrder: Optional[str] = "asc"
 
     max_rows: int = Field(

@@ -932,6 +932,30 @@ class GQLBaseCRUD(AttachmentBaseController[ModelType], TransitionBaseController[
 
         return value
 
+    def resolve_export_value(self, value, column):
+        """
+        Resolve mapped values before writing to Excel.
+        Original database values remain unchanged.
+        """
+
+        mapping = column.value_mapping
+
+        if not mapping:
+            return self.excel_value(value)
+
+        if value is None:
+            mapping_key = "null"
+
+        elif isinstance(value, Enum):
+            mapping_key = str(value.value)
+
+        else:
+            mapping_key = str(value)
+
+        resolved_value = mapping.get(mapping_key, value)
+
+        return self.excel_value(resolved_value)
+
     async def export_excel(
         self,
         columns,
@@ -967,11 +991,24 @@ class GQLBaseCRUD(AttachmentBaseController[ModelType], TransitionBaseController[
             )
 
         # Fetch only requested fields.
-        query = query.distinct() if any(
-            "__" in field for field in field_names
-        ) else query
+        # Fields required for sorting
+        query_fields = list(field_names)
 
-        records = await query.limit(max_rows + 1).values(*field_names)
+        sort_by = (
+            pagination_params.sortBy
+            if pagination_params else None
+        )
+
+        if sort_by and sort_by not in query_fields:
+            query_fields.append(sort_by)
+
+        # Apply DISTINCT only when required
+        if any("__" in field for field in query_fields):
+            query = query.distinct()
+
+        records = await query.limit(max_rows + 1).values(
+            *query_fields
+        )
 
         if len(records) > max_rows:
             raise ValueError(
@@ -1004,11 +1041,14 @@ class GQLBaseCRUD(AttachmentBaseController[ModelType], TransitionBaseController[
                 vertical="center"
             )
 
-        # Dynamic rows.
+
         for record in records:
             row = [
-                self.excel_value(record.get(field))
-                for field in field_names
+                self.resolve_export_value(
+                    record.get(column.field),
+                    column
+                )
+                for column in columns
             ]
 
             worksheet.append(row)
