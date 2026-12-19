@@ -97,8 +97,6 @@ migrations
 # Ignore VSCode settings
 .vscode/
 
-*.toml
-
 modules
 
 generated
