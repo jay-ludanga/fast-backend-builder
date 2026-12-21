@@ -46,6 +46,7 @@ class ExportColumn(BaseModel):
     value_mapping: Optional[Dict[str, Any]] = None
 
 class ExportRequest(BaseModel):
+    model_name: str
     columns: List[ExportColumn] = Field(
         ..., min_length=1
     )

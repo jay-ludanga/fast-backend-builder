@@ -3,7 +3,10 @@ from fastapi import APIRouter, Depends
 from fastapi.params import Query
 from pydantic import BaseModel
 
-from fast_backend_builder.common.request.schemas import Filter, PaginationParams, Search
+from fast_backend_builder.common.request.schemas import Filter, PaginationParams, Search, ExportRequest
+from fast_backend_builder.export.export_service import export_excel_response
+from fast_backend_builder.utils.helpers.refrection import get_model_by_name, get_controller_by_model_name
+
 
 # from src.modules.auth.permission_middleware import authorize, get_current_user
 # from src.modules.resources.schema import Filter, PaginationParams, Search
@@ -64,3 +67,27 @@ def build_rest_crud(router: APIRouter, path: str, controller,
         return controller.delete(id)
 
     return router
+
+def build_rest_export_api(
+    router: APIRouter,
+    path: str = "/export-excel",
+):
+
+    @router.post(path)
+    async def export_excel_report(request: ExportRequest):
+        model = get_model_by_name(request.model_name)
+        controller_class = get_controller_by_model_name(
+            request.model_name
+        )
+        print("MODEL NAME:", model)
+        print("CONTROLLER CLASS:", controller_class)
+
+        controller = controller_class(model)
+        return await export_excel_response(
+            controller=controller,
+            request=request,
+            filename=request.filename or f"{request.model_name.lower()}.xlsx",
+        )
+
+    return export_excel_report
+
